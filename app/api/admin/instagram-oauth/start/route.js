@@ -162,8 +162,24 @@ export async function POST(request) {
     }
 
     // Generate a unique, session-bound OAuth state.
-    const { state, cookieValue } =
-      createInstagramOAuthState(sessionToken);
+    // Prevent unnecessary new authorisation attempts.
+const connectionStatus =
+  await getInstagramOAuthConnectionStatus();
+
+if (connectionStatus !== "not_connected") {
+  return respond(
+    {
+      error:
+        "An Instagram connection or authorisation reservation already exists.",
+      connection_status: connectionStatus,
+      database_writes: 0,
+    },
+    409
+  );
+}
+
+const { state, cookieValue } =
+  createInstagramOAuthState(sessionToken);
 
     // Construct Meta's Unified Login URL.
     const loginUrl = new URL(
