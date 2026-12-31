@@ -11,21 +11,117 @@ import {
   INSTAGRAM_OAUTH_STATE_COOKIE_OPTIONS,
 } from "../../../../../lib/instagramOAuthState";
 
+import {
+  assertInstagramOAuthVaultReady,
+  consumeInstagramOAuthState,
+  storeEncryptedInstagramCredential,
+} from "../../../../../lib/instagramOAuthVault";
+
+import {
+  exchangeInstagramAuthorizationCode,
+} from "../../../../../lib/instagramMetaOAuth";
+
+import {
+  encryptInstagramAccessToken,
+} from "../../../../../lib/instagramTokenCrypto";
+
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
 const APPROVED_PREVIEW_ORIGIN =
   "https://my-imbondeirotravel-git-feature-africa-167fcd-imbondeiro-travel.vercel.app";
 
+const responseHeaders = {
+  "Cache-Control": "private, no-store",
+  "Referrer-Policy": "no-referrer",
+  "X-Robots-Tag": "noindex, nofollow",
+};
+
 function respond(body, status = 200) {
   return NextResponse.json(body, {
     status,
-    headers: {
-      "Cache-Control": "private, no-store",
-      "Referrer-Policy": "no-referrer",
-      "X-Robots-Tag": "noindex, nofollow",
-    },
+    headers: responseHeaders,
   });
+}
+
+function clearStateCookie(response) {
+  response.cookies.set(
+    INSTAGRAM_OAUTH_STATE_COOKIE,
+    "",
+    {
+      ...INSTAGRAM_OAUTH_STATE_COOKIE_OPTIONS,
+      maxAge: 0,
+      expires: new Date(0),
+    }
+  );
+
+  return response;
+}
+
+// Return to a clean Command Centre URL.
+// Never include an authorisation code or token.
+function finishOAuth(result, clearCookie = false) {
+  const url = new URL(
+    "/admin/",
+    APPROVED_PREVIEW_ORIGIN
+  );
+
+  url.searchParams.set(
+    "instagram_oauth",
+    result
+  );
+
+  const response = NextResponse.redirect(url, {
+    status: 303,
+    headers: responseHeaders,
+  });
+
+  return clearCookie
+    ? clearStateCookie(response)
+    : response;
+}
+
+// Reject ambiguous or unsupported callback parameters.
+function validCallbackParameters(params) {
+  if (
+    params.getAll("state").length !== 1 ||
+    ![...params.keys()].every(
+      (key) => params.getAll(key).length === 1
+    )
+  ) {
+    return false;
+  }
+
+  if (params.has("code")) {
+    return (
+      /^[\x21-\x7e]{1,8192}$/.test(
+        params.get("code")
+      ) &&
+      [...params.keys()].every(
+        (key) =>
+          key === "state" ||
+          key === "code"
+      )
+    );
+  }
+
+  if (params.has("error")) {
+    return (
+      Boolean(params.get("error")) &&
+      [...params.keys()].every((key) =>
+        [
+          "state",
+          "error",
+          "error_reason",
+          "error_description",
+          "error_code",
+          "error_message",
+        ].includes(key)
+      )
+    );
+  }
+
+  return false;
 }
 
 export async function GET(request) {
@@ -44,6 +140,16 @@ export async function GET(request) {
     );
   }
 
+  const params = requestUrl.searchParams;
+
+  const realCallback =
+    !params.has("state_test") &&
+    (
+      params.has("code") ||
+      params.has("error") ||
+      params.has("state")
+    );
+
   // Require an authenticated administrator.
   let actorEmail;
 
@@ -54,18 +160,30 @@ export async function GET(request) {
   }
 
   if (!actorEmail) {
-    return respond(
-      { error: "Unauthorised" },
-      401
-    );
+    return realCallback
+      ? finishOAuth("session_required")
+      : respond(
+          { error: "Unauthorised" },
+          401
+        );
   }
 
   const oauthEnabled =
     process.env.INSTAGRAM_OAUTH_ENABLED === "true";
 
-  const params = requestUrl.searchParams;
+  const tokenExchangeEnabled =
+    process.env.INSTAGRAM_OAUTH_TOKEN_EXCHANGE_ENABLED ===
+    "true";
 
-  // Controlled synthetic state verification.
+  const sessionToken = request.cookies.get(
+    sessionCookie.name
+  )?.value;
+
+  const cookieValue = request.cookies.get(
+    INSTAGRAM_OAUTH_STATE_COOKIE
+  )?.value;
+
+  // Preserve controlled synthetic state verification.
   if (params.has("state_test")) {
     if (oauthEnabled) {
       return respond(
@@ -83,14 +201,6 @@ export async function GET(request) {
           key === "state_test" ||
           key === "state"
       );
-
-    const sessionToken = request.cookies.get(
-      sessionCookie.name
-    )?.value;
-
-    const cookieValue = request.cookies.get(
-      INSTAGRAM_OAUTH_STATE_COOKIE
-    )?.value;
 
     let validState = false;
 
@@ -119,31 +229,24 @@ export async function GET(request) {
       );
     }
 
-    const response = respond({
-      success: true,
-      synthetic_test: true,
-      state_valid: true,
-      oauth_enabled: false,
-      token_exchange_enabled: false,
-      database_writes: 0,
-    });
-
-    // Expire the state cookie after validation.
-    response.cookies.set(
-      INSTAGRAM_OAUTH_STATE_COOKIE,
-      "",
-      {
-        ...INSTAGRAM_OAUTH_STATE_COOKIE_OPTIONS,
-        maxAge: 0,
-        expires: new Date(0),
-      }
+    return clearStateCookie(
+      respond({
+        success: true,
+        synthetic_test: true,
+        state_valid: true,
+        oauth_enabled: false,
+        token_exchange_enabled: false,
+        database_writes: 0,
+      })
     );
-
-    return response;
   }
 
-  // Actual OAuth remains disabled by default.
+  // First activation safeguard.
   if (!oauthEnabled) {
+    if (realCallback) {
+      return finishOAuth("disabled");
+    }
+
     return respond(
       {
         error: "Instagram OAuth is disabled.",
@@ -155,13 +258,121 @@ export async function GET(request) {
     );
   }
 
-  // No actual Meta token exchange yet.
-  return respond(
-    {
-      error: "Instagram OAuth is not ready.",
-      token_exchange_enabled: false,
-      database_writes: 0,
-    },
-    503
-  );
+  // Independent token exchange safeguard.
+  if (!tokenExchangeEnabled) {
+    if (realCallback) {
+      return finishOAuth("disabled");
+    }
+
+    return respond(
+      {
+        error: "Instagram token exchange is disabled.",
+        token_exchange_enabled: false,
+        database_writes: 0,
+      },
+      403
+    );
+  }
+
+  // Validate callback parameters.
+  if (!validCallbackParameters(params)) {
+    return finishOAuth("invalid_state");
+  }
+
+  const state = params.get("state");
+
+  let validState = false;
+
+  try {
+    validState = verifyInstagramOAuthState({
+      state,
+      cookieValue,
+      sessionToken,
+    });
+  } catch {
+    validState = false;
+  }
+
+  if (!validState) {
+    return finishOAuth("invalid_state");
+  }
+
+  let exchangeAttempted = false;
+
+  try {
+    assertInstagramOAuthVaultReady();
+
+    // Atomically consume the database-backed state.
+    // No Meta request is permitted before this succeeds.
+    const consumed =
+      await consumeInstagramOAuthState(
+        state,
+        sessionToken
+      );
+
+    if (consumed !== true) {
+      return finishOAuth(
+        "invalid_state",
+        true
+      );
+    }
+
+    // Handle Meta authorisation cancellation or failure.
+    if (params.has("error")) {
+      return finishOAuth(
+        params.get("error") === "access_denied"
+          ? "cancelled"
+          : "failed",
+        true
+      );
+    }
+
+    // Exchange the code and verify the approved account.
+    exchangeAttempted = true;
+
+    const {
+      accessToken,
+      identity,
+      tokenExpiresAt,
+    } = await exchangeInstagramAuthorizationCode(
+      params.get("code")
+    );
+
+    // Encrypt using the approved AES-256-GCM helper.
+    const encrypted =
+      encryptInstagramAccessToken(
+        accessToken,
+        identity
+      );
+
+    // Store only the encrypted credential.
+    const stored =
+      await storeEncryptedInstagramCredential({
+        state,
+        sessionToken,
+        identity,
+        encrypted,
+        tokenExpiresAt,
+      });
+
+    if (stored !== true) {
+      return finishOAuth(
+        "review_required",
+        true
+      );
+    }
+
+    return finishOAuth(
+      "connected",
+      true
+    );
+  } catch {
+    // Never expose provider errors or credentials.
+    return finishOAuth(
+      exchangeAttempted
+        ? "review_required"
+        : "failed",
+      true
+    );
+  }
 }
