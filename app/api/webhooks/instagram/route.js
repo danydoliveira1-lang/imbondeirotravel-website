@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { instagramSupabaseRequest } from "../../../../lib/instagramSupabase";
+import { storeInstagramTestMessage } from "../../../../lib/instagramTestStorage";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -223,10 +224,11 @@ export async function POST(request) {
   const requestedMode = process.env.INSTAGRAM_WEBHOOK_MODE;
 
   const processingMode =
-    requestedMode === "dry_run" ||
-    requestedMode === "dev_read_test"
-      ? requestedMode
-      : "disabled";
+  requestedMode === "dry_run" ||
+  requestedMode === "dev_read_test" ||
+  requestedMode === "dev_store_test"
+    ? requestedMode
+    : "disabled";
 
   if (processingMode === "disabled") {
     return jsonResponse({
@@ -234,7 +236,106 @@ export async function POST(request) {
       processing: "disabled",
     });
   }
+// Controlled synthetic webhook storage.
+if (processingMode === "dev_store_test") {
+  if (
+    process.env.VERCEL_ENV !== "preview" ||
+    process.env.VERCEL_GIT_COMMIT_REF !==
+      "feature/africa-middle-east-map"
+  ) {
+    return jsonResponse(
+      { error: "Not available." },
+      404
+    );
+  }
 
+  if (
+    process.env.INSTAGRAM_TEST_STORAGE_ENABLED !== "true"
+  ) {
+    return jsonResponse(
+      {
+        error: "Instagram test storage is disabled.",
+        database_writes: 0,
+      },
+      403
+    );
+  }
+
+  // Only this exact synthetic fixture is permitted.
+  const testMessage = {
+    accountId: "imbondeiro-dev-test",
+    senderId: "test-sender-webhook-001",
+    messageId: "test-message-webhook-001",
+    messageText:
+      "Hello Imbondeiro Travel! This is a synthetic webhook integration test.",
+  };
+
+  const entry = event.entry[0];
+  const items = entry?.messaging;
+
+  if (
+    event.entry.length !== 1 ||
+    entry?.id !== testMessage.accountId ||
+    !Array.isArray(items) ||
+    items.length !== 1
+  ) {
+    return jsonResponse(
+      {
+        error: "Unsupported synthetic test event.",
+        database_writes: 0,
+      },
+      400
+    );
+  }
+
+  const item = items[0];
+
+  if (
+    item?.sender?.id !== testMessage.senderId ||
+    item?.recipient?.id !== testMessage.accountId ||
+    item?.message?.mid !== testMessage.messageId ||
+    item?.message?.text !== testMessage.messageText ||
+    item?.message?.is_echo === true
+  ) {
+    return jsonResponse(
+      {
+        error: "Only the approved synthetic message is permitted.",
+        database_writes: 0,
+      },
+      400
+    );
+  }
+
+  try {
+    const stored = await storeInstagramTestMessage(
+      testMessage
+    );
+
+    return jsonResponse(
+      {
+        received: true,
+        processing: "dev_store_test",
+        environment: "development",
+        synthetic_test: true,
+        was_duplicate: stored.was_duplicate,
+        message_inserted: !stored.was_duplicate,
+      },
+      200
+    );
+  } catch {
+    console.error(
+      "Instagram synthetic webhook storage failed."
+    );
+
+    return jsonResponse(
+      {
+        received: false,
+        error: "Synthetic webhook storage failed.",
+      },
+      503
+    );
+  }
+}
   const result = extractInstagramMessages(event);
   
   // Optional development-only, read-only database check.
