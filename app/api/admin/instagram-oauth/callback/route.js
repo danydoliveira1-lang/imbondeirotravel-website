@@ -15,6 +15,8 @@ import {
   assertInstagramOAuthVaultReady,
   consumeInstagramOAuthState,
   storeEncryptedInstagramCredential,
+  claimInstagramOAuthExchange,
+  markInstagramOAuthReviewRequired,
 } from "../../../../../lib/instagramOAuthVault";
 
 import {
@@ -297,13 +299,12 @@ export async function GET(request) {
     return finishOAuth("invalid_state");
   }
 
-  let exchangeAttempted = false;
+    let claimAttempted = false;
 
   try {
     assertInstagramOAuthVaultReady();
 
     // Atomically consume the database-backed state.
-    // No Meta request is permitted before this succeeds.
     const consumed =
       await consumeInstagramOAuthState(
         state,
@@ -317,7 +318,7 @@ export async function GET(request) {
       );
     }
 
-    // Handle Meta authorisation cancellation or failure.
+    // Handle cancellation without reserving token exchange.
     if (params.has("error")) {
       return finishOAuth(
         params.get("error") === "access_denied"
@@ -327,9 +328,23 @@ export async function GET(request) {
       );
     }
 
-    // Exchange the code and verify the approved account.
-    exchangeAttempted = true;
+    // Acquire the exclusive authorisation reservation.
+    claimAttempted = true;
 
+    const claimed =
+      await claimInstagramOAuthExchange(
+        state,
+        sessionToken
+      );
+
+    if (claimed !== true) {
+      return finishOAuth(
+        "connection_blocked",
+        true
+      );
+    }
+
+    // Meta exchange is permitted only after reservation.
     const {
       accessToken,
       identity,
@@ -338,14 +353,14 @@ export async function GET(request) {
       params.get("code")
     );
 
-    // Encrypt using the approved AES-256-GCM helper.
+    // Encrypt the verified credential.
     const encrypted =
       encryptInstagramAccessToken(
         accessToken,
         identity
       );
 
-    // Store only the encrypted credential.
+    // Store using the protected reservation-aware RPC.
     const stored =
       await storeEncryptedInstagramCredential({
         state,
@@ -356,9 +371,8 @@ export async function GET(request) {
       });
 
     if (stored !== true) {
-      return finishOAuth(
-        "review_required",
-        true
+      throw new Error(
+        "Protected credential storage was not confirmed."
       );
     }
 
@@ -366,12 +380,27 @@ export async function GET(request) {
       "connected",
       true
     );
+
   } catch {
-    // Never expose provider errors or credentials.
+    if (claimAttempted) {
+      try {
+        await markInstagramOAuthReviewRequired(
+          state,
+          sessionToken
+        );
+      } catch {
+        // The reservation remains persistent even
+        // if the review-status update fails.
+      }
+
+      return finishOAuth(
+        "review_required",
+        true
+      );
+    }
+
     return finishOAuth(
-      exchangeAttempted
-        ? "review_required"
-        : "failed",
+      "failed",
       true
     );
   }
