@@ -11,6 +11,12 @@ import {
   INSTAGRAM_OAUTH_STATE_COOKIE_OPTIONS,
 } from "../../../../../lib/instagramOAuthState";
 
+import {
+  approvedInstagramUsername,
+  assertInstagramOAuthVaultReady,
+  registerInstagramOAuthState,
+} from "../../../../../lib/instagramOAuthVault";
+
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
@@ -143,10 +149,23 @@ export async function POST(request) {
   }
 
   try {
+    // Verify the approved Development vault configuration.
+    assertInstagramOAuthVaultReady();
+
+    // Restrict authentication to the official account.
+    if (
+      approvedInstagramUsername() !== "imbondeirotravel"
+    ) {
+      throw new Error(
+        "Invalid approved Instagram account."
+      );
+    }
+
+    // Generate a unique, session-bound OAuth state.
     const { state, cookieValue } =
       createInstagramOAuthState(sessionToken);
 
-    // Construct Meta's official Unified Login URL.
+    // Construct Meta's Unified Login URL.
     const loginUrl = new URL(
       "https://www.facebook.com/dialog/oauth"
     );
@@ -181,6 +200,24 @@ export async function POST(request) {
       state
     );
 
+    // Register the state before redirecting to Meta.
+    const registered =
+      await registerInstagramOAuthState(
+        state,
+        sessionToken
+      );
+
+    if (registered !== true) {
+      return respond(
+        {
+          error:
+            "Unable to register Instagram authentication state.",
+        },
+        503
+      );
+    }
+
+    // Redirect only after successful state registration.
     const response = NextResponse.redirect(
       loginUrl,
       {
@@ -199,7 +236,8 @@ export async function POST(request) {
   } catch {
     return respond(
       {
-        error: "Unable to initiate Instagram authentication.",
+        error:
+          "Unable to initiate Instagram authentication.",
       },
       503
     );
