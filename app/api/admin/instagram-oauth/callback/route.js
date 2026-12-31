@@ -64,9 +64,9 @@ function clearStateCookie(response) {
 // Never include an authorisation code or token.
 function finishOAuth(result, clearCookie = false) {
   const url = new URL(
-    "/admin/",
-    APPROVED_PREVIEW_ORIGIN
-  );
+  "/admin/instagram-connection/",
+  APPROVED_PREVIEW_ORIGIN
+);
 
   url.searchParams.set(
     "instagram_oauth",
