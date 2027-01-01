@@ -24,6 +24,8 @@ export default function InstagramInbox() {
   const [conversations, setConversations] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [showConnectionLink, setShowConnectionLink] =
+  useState(false);
 
   const [selectedId, setSelectedId] = useState(null);
   const [messages, setMessages] = useState([]);
@@ -73,10 +75,14 @@ export default function InstagramInbox() {
     }
   }
 
-  useEffect(() => {
-    loadConversations();
-  }, []);
+ useEffect(() => {
+  setShowConnectionLink(
+    window.location.origin ===
+      "https://my-imbondeirotravel-git-feature-africa-167fcd-imbondeiro-travel.vercel.app"
+  );
 
+  loadConversations();
+}, []);
   async function openConversation(conversationId) {
     // Clicking an open conversation closes it.
     if (selectedId === conversationId) {
@@ -194,6 +200,31 @@ export default function InstagramInbox() {
         </span>
       </div>
 
+      {showConnectionLink && (
+  <div
+    style={{
+      display: "flex",
+      justifyContent: "flex-end",
+      marginBottom: "18px",
+    }}
+  >
+    <a
+      href="/admin/instagram-connection/"
+      style={{
+        display: "inline-block",
+        padding: "10px 18px",
+        background: COLORS.green,
+        color: "#FFFFFF",
+        borderRadius: "8px",
+        textDecoration: "none",
+        fontSize: "13px",
+        fontWeight: 600,
+      }}
+    >
+      Manage Instagram Connection
+    </a>
+  </div>
+)}
       {loading ? (
         <p role="status">
           Loading Instagram conversations...
