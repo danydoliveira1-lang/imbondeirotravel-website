@@ -299,12 +299,14 @@ export async function GET(request) {
     return finishOAuth("invalid_state");
   }
 
-    let claimAttempted = false;
+     let claimAttempted = false;
+  let stage = "vault_configuration";
 
   try {
     assertInstagramOAuthVaultReady();
 
-    // Atomically consume the database-backed state.
+    stage = "state_consumption";
+
     const consumed =
       await consumeInstagramOAuthState(
         state,
@@ -312,13 +314,9 @@ export async function GET(request) {
       );
 
     if (consumed !== true) {
-      return finishOAuth(
-        "invalid_state",
-        true
-      );
+      return finishOAuth("invalid_state", true);
     }
 
-    // Handle cancellation without reserving token exchange.
     if (params.has("error")) {
       return finishOAuth(
         params.get("error") === "access_denied"
@@ -328,7 +326,7 @@ export async function GET(request) {
       );
     }
 
-    // Acquire the exclusive authorisation reservation.
+    stage = "connection_claim";
     claimAttempted = true;
 
     const claimed =
@@ -344,7 +342,8 @@ export async function GET(request) {
       );
     }
 
-    // Meta exchange is permitted only after reservation.
+    stage = "meta_authorization";
+
     const {
       accessToken,
       identity,
@@ -353,14 +352,16 @@ export async function GET(request) {
       params.get("code")
     );
 
-    // Encrypt the verified credential.
+    stage = "token_encryption";
+
     const encrypted =
       encryptInstagramAccessToken(
         accessToken,
         identity
       );
 
-    // Store using the protected reservation-aware RPC.
+    stage = "credential_storage";
+
     const stored =
       await storeEncryptedInstagramCredential({
         state,
@@ -376,12 +377,100 @@ export async function GET(request) {
       );
     }
 
-    return finishOAuth(
-      "connected",
-      true
+    return finishOAuth("connected", true);
+
+  } catch (error) {
+    let diagnostic = "operation_failed";
+
+    if (stage === "meta_authorization") {
+      const metaStages = new Set([
+        "code_exchange",
+        "token_inspection",
+        "business_verification",
+        "instagram_account_lookup",
+        "meta_request",
+      ]);
+
+      const validationStages = new Map([
+        [
+          "Invalid Instagram OAuth configuration.",
+          "meta_configuration",
+        ],
+        [
+          "Invalid Instagram authorisation code.",
+          "authorization_code_validation",
+        ],
+        [
+          "Invalid Instagram token response.",
+          "token_response_validation",
+        ],
+        [
+          "Instagram token permissions not approved.",
+          "token_permissions_validation",
+        ],
+        [
+          "Invalid Instagram token expiry.",
+          "token_expiry_validation",
+        ],
+        [
+          "Unapproved Instagram business portfolio.",
+          "business_portfolio_validation",
+        ],
+        [
+          "Exactly one Instagram account is required.",
+          "instagram_account_selection",
+        ],
+        [
+          "Unapproved Instagram account.",
+          "instagram_account_validation",
+        ],
+      ]);
+
+      if (metaStages.has(error?.metaStage)) {
+        stage = error.metaStage;
+
+        if (
+          typeof error?.metaDiagnostic === "string" &&
+          /^(?:network_or_timeout|invalid_response|invalid_json|response_too_large|http_[1-5][0-9]{2}(?:_meta_[0-9]{1,9}(?:_sub_[0-9]{1,9})?)?)$/.test(
+            error.metaDiagnostic
+          )
+        ) {
+          diagnostic = error.metaDiagnostic;
+        }
+
+      } else if (
+        validationStages.has(error?.message)
+      ) {
+        stage = validationStages.get(
+          error.message
+        );
+
+        diagnostic = "validation_failed";
+      }
+    }
+
+    if (
+      [
+        "state_consumption",
+        "connection_claim",
+        "credential_storage",
+      ].includes(stage) &&
+      typeof error?.vaultDiagnostic === "string" &&
+      /^(?:network_or_timeout|invalid_response|http_[1-5][0-9]{2}(?:_(?:[A-Z0-9]{5}|PGRST[0-9]{3}))?)$/.test(
+        error.vaultDiagnostic
+      )
+    ) {
+      diagnostic = error.vaultDiagnostic;
+    }
+
+    console.error(
+      JSON.stringify({
+        event: "instagram_oauth_failure",
+        stage,
+        diagnostic,
+      })
     );
 
-  } catch {
     if (claimAttempted) {
       try {
         await markInstagramOAuthReviewRequired(
@@ -389,8 +478,8 @@ export async function GET(request) {
           sessionToken
         );
       } catch {
-        // The reservation remains persistent even
-        // if the review-status update fails.
+        // Reservation remains persistent
+        // even if this call fails.
       }
 
       return finishOAuth(
@@ -399,9 +488,6 @@ export async function GET(request) {
       );
     }
 
-    return finishOAuth(
-      "failed",
-      true
-    );
+    return finishOAuth("failed", true);
   }
 }
