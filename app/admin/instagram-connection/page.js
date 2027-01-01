@@ -227,8 +227,54 @@ export default async function InstagramConnectionPage({
       !configurationReady
     )
   ) {
+       const checks = [
+      [
+        "Command Centre session secret",
+        Boolean(
+          process.env.COMMAND_CENTRE_SESSION_SECRET
+        ),
+      ],
+      [
+        "Token encryption key format",
+        /^[a-fA-F0-9]{64}$/.test(
+          process.env.META_UNIFIED_LOGIN_TOKEN_ENCRYPTION_KEY || ""
+        ),
+      ],
+      [
+        "Official Instagram username",
+        process.env.META_UNIFIED_LOGIN_INSTAGRAM_USERNAME ===
+          "imbondeirotravel",
+      ],
+      [
+        "Meta application ID",
+        process.env.META_UNIFIED_LOGIN_APP_ID ===
+          "1503264691192156",
+      ],
+      [
+        "Meta configuration ID",
+        process.env.META_UNIFIED_LOGIN_CONFIG_ID ===
+          "1755328819348081",
+      ],
+      [
+        "Meta application secret",
+        Boolean(
+          process.env.META_UNIFIED_LOGIN_APP_SECRET
+        ),
+      ],
+    ];
+
+    const failedChecks = checks
+      .filter(([, passed]) => !passed)
+      .map(([name]) => name);
+
     instruction =
-      "The connection configuration or database status is unavailable.";
+      connectionStatus === "unavailable"
+        ? "Private credential vault status unavailable."
+        : failedChecks.length > 0
+          ? "Configuration check failed: " +
+            failedChecks.join(", ") +
+            "."
+          : "Vault readiness check failed.";
   }
 
   return (
