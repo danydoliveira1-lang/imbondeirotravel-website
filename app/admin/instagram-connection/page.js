@@ -20,7 +20,7 @@ export const metadata = {
     index: false,
     follow: false,
   },
-  referrer: "no-referrer",
+ referrer: "same-origin",
 };
 
 const APPROVED_HOST =
