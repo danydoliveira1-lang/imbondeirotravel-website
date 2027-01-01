@@ -148,75 +148,55 @@ export async function POST(request) {
     );
   }
 
+    let stage = "vault_readiness";
+
   try {
-    // Verify the approved Development vault configuration.
     assertInstagramOAuthVaultReady();
 
-    // Restrict authentication to the official account.
     if (
-      approvedInstagramUsername() !== "imbondeirotravel"
+      approvedInstagramUsername() !==
+      "imbondeirotravel"
     ) {
       throw new Error(
         "Invalid approved Instagram account."
       );
     }
 
-    // Generate a unique, session-bound OAuth state.
-    // Prevent unnecessary new authorisation attempts.
-const connectionStatus =
-  await getInstagramOAuthConnectionStatus();
+    stage = "connection_status";
 
-if (connectionStatus !== "not_connected") {
-  return respond(
-    {
-      error:
-        "An Instagram connection or authorisation reservation already exists.",
-      connection_status: connectionStatus,
-      database_writes: 0,
-    },
-    409
-  );
-}
+    const connectionStatus =
+      await getInstagramOAuthConnectionStatus();
 
-const { state, cookieValue } =
-  createInstagramOAuthState(sessionToken);
+    if (connectionStatus !== "not_connected") {
+      return respond(
+        {
+          error:
+            "An Instagram connection or authorisation reservation already exists.",
+          connection_status: connectionStatus,
+          database_writes: 0,
+        },
+        409
+      );
+    }
 
-    // Construct Meta's Unified Login URL.
+    stage = "state_generation";
+
+    const { state, cookieValue } =
+      createInstagramOAuthState(sessionToken);
+
     const loginUrl = new URL(
       "https://www.facebook.com/dialog/oauth"
     );
 
-    loginUrl.searchParams.set(
-      "client_id",
-      appId
-    );
+    loginUrl.searchParams.set("client_id", appId);
+    loginUrl.searchParams.set("config_id", configId);
+    loginUrl.searchParams.set("redirect_uri", REDIRECT_URI);
+    loginUrl.searchParams.set("response_type", "code");
+    loginUrl.searchParams.set("prompt", "login");
+    loginUrl.searchParams.set("state", state);
 
-    loginUrl.searchParams.set(
-      "config_id",
-      configId
-    );
+    stage = "state_registration";
 
-    loginUrl.searchParams.set(
-      "redirect_uri",
-      REDIRECT_URI
-    );
-
-    loginUrl.searchParams.set(
-      "response_type",
-      "code"
-    );
-
-    loginUrl.searchParams.set(
-      "prompt",
-      "login"
-    );
-
-    loginUrl.searchParams.set(
-      "state",
-      state
-    );
-
-    // Register the state before redirecting to Meta.
     const registered =
       await registerInstagramOAuthState(
         state,
@@ -233,7 +213,8 @@ const { state, cookieValue } =
       );
     }
 
-    // Redirect only after successful state registration.
+    stage = "redirect_creation";
+
     const response = NextResponse.redirect(
       loginUrl,
       {
@@ -249,11 +230,23 @@ const { state, cookieValue } =
     );
 
     return response;
-  } catch {
+
+  } catch (error) {
+    const diagnostic = error?.vaultDiagnostic;
+
     return respond(
       {
         error:
           "Unable to initiate Instagram authentication.",
+        stage,
+        ...(
+          typeof diagnostic === "string" &&
+          /^(?:network_or_timeout|invalid_response|http_[1-5][0-9]{2}(?:_(?:[A-Z0-9]{5}|PGRST[0-9]{3}))?)$/.test(
+            diagnostic
+          )
+            ? { vault_diagnostic: diagnostic }
+            : {}
+        ),
       },
       503
     );
