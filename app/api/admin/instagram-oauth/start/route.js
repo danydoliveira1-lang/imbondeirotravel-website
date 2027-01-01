@@ -15,6 +15,7 @@ import {
   approvedInstagramUsername,
   assertInstagramOAuthVaultReady,
   registerInstagramOAuthState,
+  getInstagramOAuthConnectionStatus,
 } from "../../../../../lib/instagramOAuthVault";
 
 export const dynamic = "force-dynamic";
