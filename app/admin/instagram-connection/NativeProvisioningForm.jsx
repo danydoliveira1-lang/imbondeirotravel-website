@@ -39,12 +39,7 @@ function outcome(status, data) {
     const stage = SAFE_STAGES.has(data?.stage)
       ? data.stage
       : "validation";
-
-    return (
-      "Credential validation failed (" +
-      stage +
-      "). Review the result before another attempt."
-    );
+    return "Credential validation failed (" + stage + "). Review the result before another attempt.";
   }
 
   if (status === 401) {
@@ -55,11 +50,7 @@ function outcome(status, data) {
     return "Native provisioning is unavailable. Refresh connection status.";
   }
 
-  if (
-    status === 400 ||
-    status === 413 ||
-    status === 415
-  ) {
+  if (status === 400 || status === 413 || status === 415) {
     return "The credential request was rejected. Review the result before another attempt.";
   }
 
@@ -70,12 +61,9 @@ function outcome(status, data) {
   return "Credential storage outcome is not confirmed. Refresh connection status before any further attempt.";
 }
 
-export default function NativeProvisioningForm({
-  enabled = false,
-}) {
+export default function NativeProvisioningForm({ enabled = false }) {
   const inputRef = useRef(null);
   const attemptRef = useRef(false);
-
   const [hydrated, setHydrated] = useState(false);
   const [attempted, setAttempted] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -91,53 +79,31 @@ export default function NativeProvisioningForm({
     }
   }, [enabled]);
 
-  const available =
-    enabled === true && hydrated;
-
-  const disabled =
-    !available || attempted || busy;
+  const available = enabled === true && hydrated;
+  const disabled = !available || attempted || busy;
 
   async function handleSubmit(event) {
     event.preventDefault();
 
-    if (
-      !available ||
-      attemptRef.current ||
-      !inputRef.current
-    ) {
+    if (!available || attemptRef.current || !inputRef.current) {
       return;
     }
 
-    // Never place the credential in React state
-    // or persistent browser storage.
-
+    // The credential is never placed in React state or browser storage.
     let accessToken = inputRef.current.value;
-
     inputRef.current.value = "";
 
-    if (
-      !/^[\x21-\x7e]{1,16384}$/.test(accessToken)
-    ) {
+    if (!/^[\x21-\x7e]{1,16384}$/.test(accessToken)) {
       accessToken = "";
-
-      setFeedback(
-        "Enter a valid Meta access token before continuing."
-      );
-
+      setFeedback("Enter a valid Meta access token before continuing.");
       return;
     }
 
-    // Prevent simultaneous submissions
-    // and automatic retries.
-
+    // Prevent simultaneous submissions and automatic retries.
     attemptRef.current = true;
-
     setAttempted(true);
     setBusy(true);
-
-    setFeedback(
-      "Validating the official Instagram account…"
-    );
+    setFeedback("Validating the official Instagram account…");
 
     try {
       const pending = fetch(API, {
@@ -146,21 +112,16 @@ export default function NativeProvisioningForm({
         cache: "no-store",
         redirect: "error",
         referrerPolicy: "same-origin",
-
         headers: {
           "Content-Type": "application/json",
           Accept: "application/json",
         },
-
-        body: JSON.stringify({
-          accessToken,
-        }),
+        body: JSON.stringify({ accessToken }),
       });
 
       accessToken = "";
 
       const response = await pending;
-
       let data = null;
 
       try {
@@ -169,12 +130,8 @@ export default function NativeProvisioningForm({
         data = null;
       }
 
-      // Never display arbitrary response text
-      // or credential data.
-
-      setFeedback(
-        outcome(response.status, data)
-      );
+      // Never display arbitrary response text or credential data.
+      setFeedback(outcome(response.status, data));
     } catch {
       setFeedback(
         "Credential storage outcome is not confirmed. Refresh connection status before any further attempt."
@@ -217,13 +174,8 @@ export default function NativeProvisioningForm({
         }}
       >
         <span>Native token provisioning</span>
-
         <strong>
-          {!enabled
-            ? "Disabled"
-            : attempted
-              ? "Review result"
-              : "Enabled"}
+          {!enabled ? "Disabled" : attempted ? "Review result" : "Enabled"}
         </strong>
       </div>
 
@@ -255,11 +207,7 @@ export default function NativeProvisioningForm({
           autoCapitalize="none"
           spellCheck={false}
           maxLength={16384}
-          placeholder={
-            enabled
-              ? "Paste the approved Meta access token"
-              : "Available after controlled activation"
-          }
+          placeholder={enabled ? "Paste the approved Meta access token" : "Available after controlled activation"}
           aria-describedby="instagram-native-provisioning-help"
           style={{
             boxSizing: "border-box",
@@ -268,13 +216,9 @@ export default function NativeProvisioningForm({
             border: "1px solid #E4E1D7",
             borderRadius: 10,
             fontSize: 14,
-            background: disabled
-              ? "#F6F4EE"
-              : "#FFFFFF",
+            background: disabled ? "#F6F4EE" : "#FFFFFF",
             color: "#19382B",
-            cursor: disabled
-              ? "not-allowed"
-              : "text",
+            cursor: disabled ? "not-allowed" : "text",
           }}
         />
 
@@ -289,20 +233,12 @@ export default function NativeProvisioningForm({
             borderRadius: 10,
             fontSize: 15,
             fontWeight: 700,
-            background: disabled
-              ? "#E5E7EB"
-              : "#19382B",
-            color: disabled
-              ? "#6B7280"
-              : "#FFFFFF",
-            cursor: disabled
-              ? "not-allowed"
-              : "pointer",
+            background: disabled ? "#E5E7EB" : "#19382B",
+            color: disabled ? "#6B7280" : "#FFFFFF",
+            cursor: disabled ? "not-allowed" : "pointer",
           }}
         >
-          {busy
-            ? "Validating…"
-            : "Validate and connect Instagram"}
+          {busy ? "Validating…" : "Validate and connect Instagram"}
         </button>
       </form>
 
