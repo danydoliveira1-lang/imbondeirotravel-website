@@ -1,5 +1,6 @@
 import { headers } from "next/headers";
 import { notFound, redirect } from "next/navigation";
+import NativeProvisioningForm from "./NativeProvisioningForm";
 
 import {
   getAuthenticatedAdminEmail,
@@ -191,6 +192,24 @@ export default async function InstagramConnectionPage({
     tokenExchangeEnabled &&
     configurationReady &&
     connectionStatus === "not_connected";
+
+  const canProvisionNative =
+    process.env.INSTAGRAM_NATIVE_TOKEN_PROVISIONING_ENABLED === "true" &&
+    !oauthEnabled &&
+    !tokenExchangeEnabled &&
+    connectionStatus === "review_required" &&
+    process.env.SUPABASE_DEV_URL?.replace(/\/$/, "") ===
+      "https://suvgbddhdayufulbrxou.supabase.co" &&
+    Boolean(process.env.SUPABASE_DEV_SERVICE_ROLE_KEY) &&
+    process.env.META_UNIFIED_LOGIN_APP_ID === "1503264691192156" &&
+    process.env.META_UNIFIED_LOGIN_CONFIG_ID === "1755328819348081" &&
+    process.env.META_UNIFIED_LOGIN_INSTAGRAM_USERNAME === "imbondeirotravel" &&
+    /^[\x21-\x7e]{1,1024}$/.test(
+      process.env.META_UNIFIED_LOGIN_APP_SECRET || ""
+    ) &&
+    /^[a-fA-F0-9]{64}$/.test(
+      process.env.META_UNIFIED_LOGIN_TOKEN_ENCRYPTION_KEY || ""
+    );
 
   const params = await searchParams;
 
@@ -439,95 +458,8 @@ export default async function InstagramConnectionPage({
               Refresh connection status
             </a>
           </div>
-                <section
-  aria-labelledby="instagram-native-provisioning-heading"
-  style={{
-    marginTop: 28,
-    paddingTop: 24,
-    borderTop: "1px solid #E9E7E0",
-  }}
->
-  <h2
-    id="instagram-native-provisioning-heading"
-    style={{
-      margin: "0 0 12px",
-      fontSize: 19,
-      fontWeight: 600,
-      color: "#19382B",
-    }}
-  >
-    Native Instagram connection
-  </h2>
 
-  <div style={styles.row}>
-    <span>Native token provisioning</span>
-    <strong>Disabled</strong>
-  </div>
-
-  <label
-    htmlFor="instagram-native-token"
-    style={{
-      display: "block",
-      marginTop: 18,
-      marginBottom: 8,
-      fontSize: 14,
-      fontWeight: 600,
-    }}
-  >
-    Secure Meta access token
-  </label>
-
-  <input
-    id="instagram-native-token"
-    type="password"
-    disabled
-    autoComplete="off"
-    placeholder="Available after controlled activation"
-    aria-describedby="instagram-native-provisioning-help"
-    style={{
-      boxSizing: "border-box",
-      width: "100%",
-      padding: "13px 14px",
-      border: "1px solid #E4E1D7",
-      borderRadius: 10,
-      fontSize: 14,
-      background: "#F6F4EE",
-      color: "#6B7280",
-      cursor: "not-allowed",
-    }}
-  />
-
-  <button
-    type="button"
-    disabled
-    style={{
-      width: "100%",
-      marginTop: 14,
-      padding: "15px 20px",
-      border: 0,
-      borderRadius: 10,
-      fontSize: 15,
-      fontWeight: 700,
-      background: "#E5E7EB",
-      color: "#6B7280",
-      cursor: "not-allowed",
-    }}
-  >
-    Validate and connect Instagram
-  </button>
-
-  <p
-    id="instagram-native-provisioning-help"
-    style={{
-      ...styles.muted,
-      marginTop: 14,
-    }}
-  >
-    Native token provisioning is disabled. Do not
-    enter or share an access token until controlled
-    activation has been approved.
-  </p>
-</section>
+          <NativeProvisioningForm enabled={canProvisionNative} />
         </section>
 
         <p
